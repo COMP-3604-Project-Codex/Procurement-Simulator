@@ -65,6 +65,21 @@
             "metadata": {
                 "description": "Fixed private IP for the DB VM."
             }
+        },
+        "webVmSize": {
+            "type": "string",
+            "defaultValue": "Standard_F1as_v7",
+            "metadata": {
+                "description": "Size of the web VM."
+            }
+        },
+        "repoUrl": {
+            "type": "string",
+            "defaultValue": "https://github.com/COMP-3604-Project-Codex/Procurement-Simulator.git"
+        },
+        "repoBranch": {
+            "type": "string",
+            "defaultValue": "Deployment"
         }
     },
     "variables": {
@@ -85,7 +100,12 @@
         "dbVmName": "[concat(parameters('appName'), '-db-vm')]",
         "dbName": "procdb",
         "dbUser": "procuser",
-        "dbCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - postgresql\nwrite_files:\n  - path: /usr/local/bin/setup-db.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      WEB_SUBNET=\"__WEB_SUBNET__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\"; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\"; exit 1; }\n\n      # 2. Show the token to Key Vault and read the database password.\n      #    Retries because a new role assignment can take a few minutes to take effect.\n      DB_PASSWORD=\"\"\n      for i in $(seq 1 30); do\n        DB_PASSWORD=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/db-password?api-version=7.4\" | get_field value) && [ -n \"$DB_PASSWORD\" ] && break\n        sleep 10\n      done\n      [ -n \"$DB_PASSWORD\" ] || { echo \"ERROR: could not read db-password from Key Vault\"; exit 1; }\n\n      # 3. Let PostgreSQL listen on the private IP, and accept only the web subnet.\n      PG_VER=$(ls /etc/postgresql | head -n1)\n      PG_DIR=/etc/postgresql/${PG_VER}/main\n      PRIVATE_IP=$(hostname -I | awk '{print $1}')\n      sed -i \"s/^#\\?listen_addresses.*/listen_addresses = 'localhost,${PRIVATE_IP}'/\" \"${PG_DIR}/postgresql.conf\"\n      echo \"host ${DB_NAME} ${DB_USER} ${WEB_SUBNET} scram-sha-256\" >> \"${PG_DIR}/pg_hba.conf\"\n      systemctl restart postgresql\n\n      # 4. Create the app's database user and database.\n      sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL\n      CREATE ROLE ${DB_USER} LOGIN PASSWORD '${DB_PASSWORD}';\n      CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};\n      SQL\n      echo \"DB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/setup-db.sh ]\n"
+        "dbCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - postgresql\nwrite_files:\n  - path: /usr/local/bin/setup-db.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      WEB_SUBNET=\"__WEB_SUBNET__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\"; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\"; exit 1; }\n\n      # 2. Show the token to Key Vault and read the database password.\n      #    Retries because a new role assignment can take a few minutes to take effect.\n      DB_PASSWORD=\"\"\n      for i in $(seq 1 30); do\n        DB_PASSWORD=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/db-password?api-version=7.4\" | get_field value) && [ -n \"$DB_PASSWORD\" ] && break\n        sleep 10\n      done\n      [ -n \"$DB_PASSWORD\" ] || { echo \"ERROR: could not read db-password from Key Vault\"; exit 1; }\n\n      # 3. Let PostgreSQL listen on the private IP, and accept only the web subnet.\n      PG_VER=$(ls /etc/postgresql | head -n1)\n      PG_DIR=/etc/postgresql/${PG_VER}/main\n      PRIVATE_IP=$(hostname -I | awk '{print $1}')\n      sed -i \"s/^#\\?listen_addresses.*/listen_addresses = 'localhost,${PRIVATE_IP}'/\" \"${PG_DIR}/postgresql.conf\"\n      echo \"host ${DB_NAME} ${DB_USER} ${WEB_SUBNET} scram-sha-256\" >> \"${PG_DIR}/pg_hba.conf\"\n      systemctl restart postgresql\n\n      # 4. Create the app's database user and database.\n      sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL\n      CREATE ROLE ${DB_USER} LOGIN PASSWORD '${DB_PASSWORD}';\n      CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};\n      SQL\n      echo \"DB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/setup-db.sh ]\n",
+        "webPipName": "[concat(parameters('appName'), '-web-pip')]",
+        "webNicName": "[concat(parameters('appName'), '-web-nic')]",
+        "webVmName": "[concat(parameters('appName'), '-web-vm')]",
+        "webDnsLabel": "[concat(parameters('appName'), '-', take(uniqueString(resourceGroup().id), 6))]",
+        "webCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - docker.io\n  - git\n  - nginx\n  - certbot\n  - python3-certbot-nginx\nwrite_files:\n  - path: /usr/local/bin/deploy-app.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      DB_HOST=\"__DB_HOST__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n      REPO_URL=\"__REPO_URL__\"\n      REPO_BRANCH=\"__REPO_BRANCH__\"\n      APP_DIR=/opt/procsim/app\n      UPLOADS_DIR=/opt/procsim/uploads\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\" 2>/dev/null; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\" >&2; exit 1; }\n\n      # 2. Read the two secrets from Key Vault (retries while the role assignment takes effect).\n      get_secret() {\n        local name=\"$1\" value=\"\"\n        for i in $(seq 1 30); do\n          value=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/${name}?api-version=7.4\" | get_field value) && [ -n \"$value\" ] && break\n          sleep 10\n        done\n        [ -n \"$value\" ] || { echo \"ERROR: could not read secret ${name}\" >&2; return 1; }\n        printf '%s' \"$value\"\n      }\n      SECRET_KEY=$(get_secret secret-key)\n      DB_PASSWORD=$(get_secret db-password)\n\n      # 3. Wait for the database VM to start accepting connections.\n      for i in $(seq 1 60); do\n        (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null && break\n        sleep 10\n      done\n      (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null || { echo \"ERROR: database not reachable at ${DB_HOST}:5432\" >&2; exit 1; }\n\n      # 4. Get the latest code from GitHub.\n      mkdir -p /opt/procsim \"${UPLOADS_DIR}\"\n      chown 1000:1000 \"${UPLOADS_DIR}\"\n      if [ -d \"${APP_DIR}/.git\" ]; then\n        git -C \"${APP_DIR}\" fetch --depth 1 origin \"${REPO_BRANCH}\"\n        git -C \"${APP_DIR}\" reset --hard FETCH_HEAD\n      else\n        git clone --depth 1 --branch \"${REPO_BRANCH}\" \"${REPO_URL}\" \"${APP_DIR}\"\n      fi\n\n      # 5. Build the image from the Dockerfile in the repo.\n      docker build -t procsim:latest \"${APP_DIR}\"\n\n      # 6. Write the secrets to a file only root can read.\n      umask 077\n      {\n        printf 'SECRET_KEY=%s\\n' \"${SECRET_KEY}\"\n        printf 'SQLALCHEMY_DATABASE_URI=postgresql://%s:%s@%s:5432/%s\\n' \"${DB_USER}\" \"${DB_PASSWORD}\" \"${DB_HOST}\" \"${DB_NAME}\"\n      } > /etc/procsim.env\n      chmod 600 /etc/procsim.env\n\n      # 7. Replace any old container with a new one from the fresh image.\n      docker rm -f procsim >/dev/null 2>&1 || true\n      docker run -d --name procsim --restart unless-stopped \\\n        --env-file /etc/procsim.env \\\n        -p 127.0.0.1:8080:8080 \\\n        -v \"${UPLOADS_DIR}:/app/App/uploads\" \\\n        procsim:latest\n      echo \"WEB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/deploy-app.sh ]\n"
     },
     "resources": [
         {
@@ -390,6 +410,108 @@
                     ]
                 }
             }
+        },
+        {
+            "type": "Microsoft.Network/publicIPAddresses",
+            "apiVersion": "2024-05-01",
+            "name": "[variables('webPipName')]",
+            "location": "[parameters('location')]",
+            "sku": {
+                "name": "Standard"
+            },
+            "properties": {
+                "publicIPAllocationMethod": "Static",
+                "dnsSettings": {
+                    "domainNameLabel": "[variables('webDnsLabel')]"
+                }
+            }
+        },
+        {
+            "type": "Microsoft.Network/networkInterfaces",
+            "apiVersion": "2024-05-01",
+            "name": "[variables('webNicName')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]",
+                "[resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName'))]"
+            ],
+            "properties": {
+                "ipConfigurations": [
+                    {
+                        "name": "ipconfig1",
+                        "properties": {
+                            "privateIPAllocationMethod": "Dynamic",
+                            "subnet": {
+                                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('webSubnetName'))]"
+                            },
+                            "publicIPAddress": {
+                                "id": "[resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName'))]"
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "type": "Microsoft.Compute/virtualMachines",
+            "apiVersion": "2024-07-01",
+            "name": "[variables('webVmName')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/networkInterfaces', variables('webNicName'))]",
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('webIdName'))]",
+                "[extensionResourceId(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), 'Microsoft.Authorization/roleAssignments', variables('webRoleAssignmentName'))]",
+                "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('kvName'), variables('secretKeySecretName'))]",
+                "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('kvName'), variables('dbPasswordSecretName'))]"
+            ],
+            "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                    "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('webIdName'))]": {}
+                }
+            },
+            "properties": {
+                "hardwareProfile": {
+                    "vmSize": "[parameters('webVmSize')]"
+                },
+                "storageProfile": {
+                    "imageReference": {
+                        "publisher": "Canonical",
+                        "offer": "ubuntu-24_04-lts",
+                        "sku": "server",
+                        "version": "latest"
+                    },
+                    "osDisk": {
+                        "createOption": "FromImage",
+                        "managedDisk": {
+                            "storageAccountType": "StandardSSD_LRS"
+                        }
+                    }
+                },
+                "osProfile": {
+                    "computerName": "[variables('webVmName')]",
+                    "adminUsername": "[parameters('adminUsername')]",
+                    "customData": "[base64(replace(replace(replace(replace(replace(replace(replace(variables('webCloudInitRaw'), '__KV_NAME__', variables('kvName')), '__CLIENT_ID__', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('webIdName')), '2023-01-31').clientId), '__DB_HOST__', parameters('dbPrivateIp')), '__DB_NAME__', variables('dbName')), '__DB_USER__', variables('dbUser')), '__REPO_URL__', parameters('repoUrl')), '__REPO_BRANCH__', parameters('repoBranch')))]",
+                    "linuxConfiguration": {
+                        "disablePasswordAuthentication": true,
+                        "ssh": {
+                            "publicKeys": [
+                                {
+                                    "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                                    "keyData": "[parameters('sshPublicKey')]"
+                                }
+                            ]
+                        }
+                    }
+                },
+                "networkProfile": {
+                    "networkInterfaces": [
+                        {
+                            "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('webNicName'))]"
+                        }
+                    ]
+                }
+            }
         }
     ],
     "outputs": {
@@ -424,6 +546,14 @@
         "dbUser": {
             "type": "string",
             "value": "[variables('dbUser')]"
+        },
+        "webFqdn": {
+            "type": "string",
+            "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName')), '2024-05-01').dnsSettings.fqdn]"
+        },
+        "webPublicIp": {
+            "type": "string",
+            "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName')), '2024-05-01').ipAddress]"
         }
     }
 }
