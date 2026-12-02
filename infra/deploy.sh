@@ -12,9 +12,13 @@ fi
 : "${RESOURCE_GROUP:?RESOURCE_GROUP is not set in .env}"
 : "${TEMPLATE_FILE:?TEMPLATE_FILE is not set in .env}"
 : "${ADMIN_SOURCE_IP:?ADMIN_SOURCE_IP is not set in .env}"
+: "${SECRET_KEY:?SECRET_KEY is not set in .env}"
+: "${DB_PASSWORD:?DB_PASSWORD is not set in .env}"
 
 PARAMS=(
   --parameters adminSourceIp="$ADMIN_SOURCE_IP"
+  --parameters secretKey="$SECRET_KEY"
+  --parameters dbPassword="$DB_PASSWORD"
 )
 
 echo "1. Validating template..."
@@ -30,14 +34,17 @@ az deployment group what-if \
   --template-file "$TEMPLATE_FILE" \
   "${PARAMS[@]}"
 
-# what-if only shows the preview. This pause lets you actually read it.
+# what-if only shows the preview. This pause lets you actually read it and manually confirm if you want to move forward.
 read -r -p "3. Deploy these changes? [y/N] " answer
 if [[ "$answer" =~ ^[Yy]$ ]]; then
   echo "Deploying resources..."
+  # --query keeps the secret values out of the terminal output
   az deployment group create \
     --resource-group "$RESOURCE_GROUP" \
     --template-file "$TEMPLATE_FILE" \
-    "${PARAMS[@]}"
+    "${PARAMS[@]}" \
+    --query "properties.outputs" \
+    --output json
 else
   echo "Deployment cancelled. Nothing was changed."
   exit 0
