@@ -17,3 +17,4 @@ rich==13.4.2
 pytest-ordering
 zope.interface==6.4.post2
 zope.event==5.0
+SQLAlchemy==2.0.58
