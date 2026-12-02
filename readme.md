@@ -72,7 +72,8 @@ username = "20240017", password = "janellepass"
 
 username = "20240018", password = "shawnpass"
 
-UML CLASS DIAGRAM
+# UML CLASS DIAGRAM
+
 <img width="3666" height="3036" alt="Procurement Simulator Class Diagram" src="https://github.com/user-attachments/assets/8272071a-363a-43ed-b5a4-d95526ef5db9" />
 
 
@@ -130,19 +131,15 @@ def load_config():
 ## Azure
 
 ### Preparation
-
 Choose a region (West US 2 or 3, as before), check your VM quota, and create an SSH key pair. Azure logins to Linux VMs use a key, which is a more secure replacement for a password. The public half goes into the template. The private half never leaves your computer.
 
 ### Network (VNet and subnets)
-
 The VNet is your private address space (10.0.0.0/16). Subnets split it into a web room and a database room, and each VM lives in one. Separate rooms let you set different rules for each.
 
 ### NSGs (firewalls)
-
 An NSG is a list of "allow or deny" rules for traffic. The web room accepts the internet on ports 80 and 443 and SSH only from your IP. The database room accepts only the web room, on port 5432. Even if someone found your database server's address, the lock would stop them.
 
 ### Key Vault
-
 This is a locked store for passwords and keys. We create the vault and put in the DB password, SECRET_KEY and JWT key. The VMs get a managed identity, which is like a badge Azure gives them. We then give that badge permission to read secrets (the role is "Key Vault Secrets User"). No password is ever typed onto a VM, and no password is in the image or the repo.
 
 Two things to know up front:
@@ -153,33 +150,26 @@ Deleted vaults keep their name reserved for a while ("soft delete"). If you tear
 The secret values reach the template once, as securestring parameters, to seed the vault.
 
 ### Database VM
-
 A VM with a private IP only and no public address. Its startup script installs PostgreSQL, restricts it to the web room, and fetches the DB password from Key Vault to create your database and user. Think of it as a locked room with one door.
 
 ### Docker
-
 Why Docker: your app needs Python 3.x, specific packages and a start command. A Dockerfile is a recipe that captures all of that.
 Image vs. container: the recipe builds an image (a frozen snapshot), and running it creates a container (a live instance). It's like a cake mold versus the cakes.
 Why it helps here: the VM only needs Docker installed. You don't install Python or fight dependency versions on the server, and if the app breaks you throw the container away and start a new one.
 
 ### Web VM
-
 A VM with a public IP and a DNS name. Cloud-init installs Docker and nginx, and a small startup script uses the VM's badge to read secrets from Key Vault. It writes them to a root-only file and starts the container with them. The password exists only in the vault and in the running container's memory.
 
 ### Load the data
-
 Run flask init once inside the container to create your tables and load the JSON data into the VM's PostgreSQL. The old warning applies: drop_all() wipes the User table, so run this only on a fresh database.
 
 ### nginx and HTTPS
-
 Gunicorn is good at running Python but not at facing the internet. nginx stands in front, accepts the public traffic, and forwards it to the container. Certbot gets a free HTTPS certificate for your *.cloudapp.azure.com name.
 
 ### Hardening and operations
-
 Password SSH login off, automatic security updates on, a scheduled database backup, and a Key Vault firewall that only allows your subnets (using a service endpoint, which is free).
 
 ### Stretch
-
 Azure Container Registry (so the image is built once and pulled by VMs instead of built on them), a second web VM behind a load balancer, and Bastion.
 
 ## Render
