@@ -75,11 +75,24 @@
         },
         "repoUrl": {
             "type": "string",
-            "defaultValue": "https://github.com/COMP-3604-Project-Codex/Procurement-Simulator.git"
+            "defaultValue": "https://github.com/COMP-3604-Project-Codex/Procurement-Simulator.git",
+            "metadata": {
+                "description": "Public Git repo the web VM clones. Baked in at first creation."
+            }
         },
         "repoBranch": {
             "type": "string",
-            "defaultValue": "Deployment"
+            "defaultValue": "Deployment",
+            "metadata": {
+                "description": "Branch to clone. Must contain the Dockerfile. Baked in at first creation."
+            }
+        },
+        "certEmail": {
+            "type": "string",
+            "defaultValue": "",
+            "metadata": {
+                "description": "Optional. Email Let's Encrypt can use to warn you if renewal ever fails. Leave empty to register without one."
+            }
         }
     },
     "variables": {
@@ -105,7 +118,10 @@
         "webNicName": "[concat(parameters('appName'), '-web-nic')]",
         "webVmName": "[concat(parameters('appName'), '-web-vm')]",
         "webDnsLabel": "[concat(parameters('appName'), '-', take(uniqueString(resourceGroup().id), 6))]",
-        "webCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - docker.io\n  - git\n  - nginx\n  - certbot\n  - python3-certbot-nginx\nwrite_files:\n  - path: /usr/local/bin/deploy-app.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      DB_HOST=\"__DB_HOST__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n      REPO_URL=\"__REPO_URL__\"\n      REPO_BRANCH=\"__REPO_BRANCH__\"\n      APP_DIR=/opt/procsim/app\n      UPLOADS_DIR=/opt/procsim/uploads\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\" 2>/dev/null; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\" >&2; exit 1; }\n\n      # 2. Read the two secrets from Key Vault (retries while the role assignment takes effect).\n      get_secret() {\n        local name=\"$1\" value=\"\"\n        for i in $(seq 1 30); do\n          value=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/${name}?api-version=7.4\" | get_field value) && [ -n \"$value\" ] && break\n          sleep 10\n        done\n        [ -n \"$value\" ] || { echo \"ERROR: could not read secret ${name}\" >&2; return 1; }\n        printf '%s' \"$value\"\n      }\n      SECRET_KEY=$(get_secret secret-key)\n      DB_PASSWORD=$(get_secret db-password)\n\n      # 3. Wait for the database VM to start accepting connections.\n      for i in $(seq 1 60); do\n        (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null && break\n        sleep 10\n      done\n      (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null || { echo \"ERROR: database not reachable at ${DB_HOST}:5432\" >&2; exit 1; }\n\n      # 4. Get the latest code from GitHub.\n      mkdir -p /opt/procsim \"${UPLOADS_DIR}\"\n      chown 1000:1000 \"${UPLOADS_DIR}\"\n      if [ -d \"${APP_DIR}/.git\" ]; then\n        git -C \"${APP_DIR}\" fetch --depth 1 origin \"${REPO_BRANCH}\"\n        git -C \"${APP_DIR}\" reset --hard FETCH_HEAD\n      else\n        git clone --depth 1 --branch \"${REPO_BRANCH}\" \"${REPO_URL}\" \"${APP_DIR}\"\n      fi\n\n      # 5. Build the image from the Dockerfile in the repo.\n      docker build -t procsim:latest \"${APP_DIR}\"\n\n      # 6. Write the secrets to a file only root can read.\n      umask 077\n      {\n        printf 'SECRET_KEY=%s\\n' \"${SECRET_KEY}\"\n        printf 'SQLALCHEMY_DATABASE_URI=postgresql://%s:%s@%s:5432/%s\\n' \"${DB_USER}\" \"${DB_PASSWORD}\" \"${DB_HOST}\" \"${DB_NAME}\"\n      } > /etc/procsim.env\n      chmod 600 /etc/procsim.env\n\n      # 7. Replace any old container with a new one from the fresh image.\n      docker rm -f procsim >/dev/null 2>&1 || true\n      docker run -d --name procsim --restart unless-stopped \\\n        --env-file /etc/procsim.env \\\n        -p 127.0.0.1:8080:8080 \\\n        -v \"${UPLOADS_DIR}:/app/App/uploads\" \\\n        procsim:latest\n      echo \"WEB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/deploy-app.sh ]\n"
+        "webCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - docker.io\n  - git\n  - nginx\n  - certbot\n  - python3-certbot-nginx\nwrite_files:\n  - path: /usr/local/bin/deploy-app.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      DB_HOST=\"__DB_HOST__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n      REPO_URL=\"__REPO_URL__\"\n      REPO_BRANCH=\"__REPO_BRANCH__\"\n      APP_DIR=/opt/procsim/app\n      UPLOADS_DIR=/opt/procsim/uploads\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\" 2>/dev/null; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\" >&2; exit 1; }\n\n      # 2. Read the two secrets from Key Vault (retries while the role assignment takes effect).\n      get_secret() {\n        local name=\"$1\" value=\"\"\n        for i in $(seq 1 30); do\n          value=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/${name}?api-version=7.4\" | get_field value) && [ -n \"$value\" ] && break\n          sleep 10\n        done\n        [ -n \"$value\" ] || { echo \"ERROR: could not read secret ${name}\" >&2; return 1; }\n        printf '%s' \"$value\"\n      }\n      SECRET_KEY=$(get_secret secret-key)\n      DB_PASSWORD=$(get_secret db-password)\n\n      # 3. Wait for the database VM to start accepting connections.\n      for i in $(seq 1 60); do\n        (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null && break\n        sleep 10\n      done\n      (echo > /dev/tcp/${DB_HOST}/5432) 2>/dev/null || { echo \"ERROR: database not reachable at ${DB_HOST}:5432\" >&2; exit 1; }\n\n      # 4. Get the latest code from GitHub.\n      mkdir -p /opt/procsim \"${UPLOADS_DIR}\"\n      chown 1000:1000 \"${UPLOADS_DIR}\"\n      if [ -d \"${APP_DIR}/.git\" ]; then\n        git -C \"${APP_DIR}\" fetch --depth 1 origin \"${REPO_BRANCH}\"\n        git -C \"${APP_DIR}\" reset --hard FETCH_HEAD\n      else\n        git clone --depth 1 --branch \"${REPO_BRANCH}\" \"${REPO_URL}\" \"${APP_DIR}\"\n      fi\n\n      # 5. Build the image from the Dockerfile in the repo.\n      docker build -t procsim:latest \"${APP_DIR}\"\n\n      # 6. Write the secrets to a file only root can read.\n      umask 077\n      {\n        printf 'SECRET_KEY=%s\\n' \"${SECRET_KEY}\"\n        printf 'SQLALCHEMY_DATABASE_URI=postgresql://%s:%s@%s:5432/%s\\n' \"${DB_USER}\" \"${DB_PASSWORD}\" \"${DB_HOST}\" \"${DB_NAME}\"\n      } > /etc/procsim.env\n      chmod 600 /etc/procsim.env\n\n      # 7. Replace any old container with a new one from the fresh image.\n      docker rm -f procsim >/dev/null 2>&1 || true\n      docker run -d --name procsim --restart unless-stopped \\\n        --env-file /etc/procsim.env \\\n        -p 127.0.0.1:8080:8080 \\\n        -v \"${UPLOADS_DIR}:/app/App/uploads\" \\\n        procsim:latest\n      echo \"WEB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/deploy-app.sh ]\n",
+        "webNginxTlsScript": "#!/usr/bin/env bash\nset -euo pipefail\n\nFQDN=\"__FQDN__\"\nEMAIL=\"__EMAIL__\"\nSITE=/etc/nginx/sites-available/procsim\nCERT_DIR=\"/etc/letsencrypt/live/__FQDN__\"\n\n# On a brand-new VM the first-boot script may still be installing things. Wait for it.\ncloud-init status --wait || true\ncommand -v nginx >/dev/null || { echo \"ERROR: nginx is not installed\" >&2; exit 1; }\ncommand -v certbot >/dev/null || { echo \"ERROR: certbot is not installed\" >&2; exit 1; }\n\nif [ -n \"$EMAIL\" ]; then\n  ACCOUNT_ARGS=(--email \"$EMAIL\")\nelse\n  ACCOUNT_ARGS=(--register-unsafely-without-email)\nfi\n\nmkdir -p /var/www/certbot\nrm -f /etc/nginx/sites-enabled/default\nln -sf \"$SITE\" /etc/nginx/sites-enabled/procsim\n\n# ---------- Step 1: certificate (skipped if we already have one) ----------\nif [ ! -s \"${CERT_DIR}/fullchain.pem\" ]; then\n  cat > \"$SITE\" <<'NGINX_HTTP'\nserver {\n    listen 80;\n    server_name __FQDN__;\n    server_tokens off;\n    client_max_body_size 25m;\n\n    location /.well-known/acme-challenge/ {\n        root /var/www/certbot;\n    }\n\n    location / {\n        proxy_pass http://127.0.0.1:8080;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n}\nNGINX_HTTP\n  nginx -t\n  systemctl enable --now nginx\n  systemctl reload nginx\n\n  echo \"Rehearsal against Let's Encrypt's test server (no real certificate, no rate limit)...\"\n  certbot certonly --webroot -w /var/www/certbot -d \"$FQDN\" \\\n    --non-interactive --agree-tos \"${ACCOUNT_ARGS[@]}\" --dry-run \\\n    || { echo \"ERROR: the rehearsal failed. Check DNS, port 80 and nginx. No real certificate was requested.\" >&2; exit 1; }\n\n  echo \"Rehearsal passed. Requesting the real certificate...\"\n  certbot certonly --webroot -w /var/www/certbot -d \"$FQDN\" \\\n    --non-interactive --agree-tos \"${ACCOUNT_ARGS[@]}\" \\\n    --keep-until-expiring --deploy-hook \"systemctl reload nginx\" \\\n    || { echo \"ERROR: the real request failed after a passing rehearsal. This is usually a Let's Encrypt rate limit on shared cloudapp.azure.com names. The site keeps working over HTTP. Try again later or use your own domain.\" >&2; exit 1; }\nfi\n\n# ---------- Step 2: final nginx config with HTTPS (rewritten every run, so reruns are safe) ----------\n# The \"pass the request to the app\" settings live in one small shared file.\nmkdir -p /etc/nginx/snippets\ncat > /etc/nginx/snippets/procsim-proxy.conf <<'NGINX_PROXY'\nproxy_pass http://127.0.0.1:8080;\nproxy_set_header Host $host;\nproxy_set_header X-Real-IP $remote_addr;\nproxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\nproxy_set_header X-Forwarded-Proto $scheme;\nNGINX_PROXY\n\ncat > \"$SITE\" <<'NGINX_TLS'\n# Allow each visitor about 10 login attempts per minute. Slows down password guessing.\nlimit_req_zone $binary_remote_addr zone=login:10m rate=10r/m;\nlimit_req_status 429;\n\nserver {\n    listen 80;\n    server_name __FQDN__;\n    server_tokens off;\n\n    location /.well-known/acme-challenge/ {\n        root /var/www/certbot;\n    }\n\n    location / {\n        return 301 https://__FQDN__$request_uri;\n    }\n}\n\nserver {\n    listen 443 ssl;\n    server_name __FQDN__;\n    server_tokens off;\n    client_max_body_size 25m;\n\n    ssl_certificate     /etc/letsencrypt/live/__FQDN__/fullchain.pem;\n    ssl_certificate_key /etc/letsencrypt/live/__FQDN__/privkey.pem;\n    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_session_cache shared:SSL:10m;\n    ssl_session_timeout 1d;\n\n    # Tell browsers: \"only ever use HTTPS for this site\" (30 days), plus basic safety headers.\n    add_header Strict-Transport-Security \"max-age=2592000\" always;\n    add_header X-Content-Type-Options \"nosniff\" always;\n    add_header X-Frame-Options \"SAMEORIGIN\" always;\n    add_header Referrer-Policy \"strict-origin-when-cross-origin\" always;\n\n    # The two login endpoints get the rate limit (a short burst of 5 extra tries is allowed).\n    location ~ ^/(api/)?login$ {\n        limit_req zone=login burst=5 nodelay;\n        include /etc/nginx/snippets/procsim-proxy.conf;\n    }\n\n    location / {\n        include /etc/nginx/snippets/procsim-proxy.conf;\n    }\n}\nNGINX_TLS\nnginx -t\nsystemctl enable --now nginx\nsystemctl reload nginx\nsystemctl enable --now certbot.timer || true\n\nsleep 3\necho \"Expect 301 for HTTP (redirect) and 200 for HTTPS.\"\necho \"HTTP check:  $(curl -s -o /dev/null -w '%{http_code}' --max-time 15 --resolve \"${FQDN}:80:127.0.0.1\" \"http://${FQDN}/\" || true)\"\necho \"HTTPS check: $(curl -s -o /dev/null -w '%{http_code}' --max-time 15 --resolve \"${FQDN}:443:127.0.0.1\" \"https://${FQDN}/\" || true)\"\necho \"NGINX TLS SETUP COMPLETE\"\n",
+        "webHardenScript": "#!/usr/bin/env bash\nset -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\n\n# Wait for first-boot setup to finish so we don't fight it over the package system lock.\ncloud-init status --wait || true\n\napt-get -o DPkg::Lock::Timeout=300 update -q\napt-get -o DPkg::Lock::Timeout=300 install -y -q unattended-upgrades\n\n# Check for updates daily and install the SECURITY ones automatically.\ncat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT_PERIODIC'\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\nAPT_PERIODIC\n\n# Never reboot by itself (a surprise reboot would take the site down). Remove leftovers.\ncat > /etc/apt/apt.conf.d/52procsim-unattended <<'APT_UNATTENDED'\nUnattended-Upgrade::Automatic-Reboot \"false\";\nUnattended-Upgrade::Remove-Unused-Dependencies \"true\";\nAPT_UNATTENDED\n\nsystemctl enable --now unattended-upgrades\n\necho \"Dry run of an automatic update (changes nothing):\"\nunattended-upgrade --dry-run 2>&1 | tail -3 || true\n[ -f /var/run/reboot-required ] && echo \"NOTE: a reboot is pending (kernel update). Reboot when convenient.\" || echo \"No reboot pending.\"\necho \"WEB HARDENING COMPLETE\"\n",
+        "dbHardenScript": "#!/usr/bin/env bash\nset -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\n\n# Wait for first-boot setup to finish so we don't fight it over the package system lock.\ncloud-init status --wait || true\n\napt-get -o DPkg::Lock::Timeout=300 update -q\napt-get -o DPkg::Lock::Timeout=300 install -y -q unattended-upgrades\n\n# Check for updates daily and install the SECURITY ones automatically.\ncat > /etc/apt/apt.conf.d/20auto-upgrades <<'APT_PERIODIC'\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\nAPT_PERIODIC\n\n# Never reboot by itself (a surprise reboot would take the site down). Remove leftovers.\ncat > /etc/apt/apt.conf.d/52procsim-unattended <<'APT_UNATTENDED'\nUnattended-Upgrade::Automatic-Reboot \"false\";\nUnattended-Upgrade::Remove-Unused-Dependencies \"true\";\nAPT_UNATTENDED\n\nsystemctl enable --now unattended-upgrades\n\necho \"Dry run of an automatic update (changes nothing):\"\nunattended-upgrade --dry-run 2>&1 | tail -3 || true\n[ -f /var/run/reboot-required ] && echo \"NOTE: a reboot is pending (kernel update). Reboot when convenient.\" || echo \"No reboot pending.\"\n\n# ---------- Nightly database backup ----------\ninstall -d -m 700 /var/backups/procsim\n\ncat > /usr/local/bin/backup-db.sh <<'BACKUP_SCRIPT'\n#!/usr/bin/env bash\nset -euo pipefail\ncd /tmp\nDB_NAME=\"__DB_NAME__\"\nDEST=/var/backups/procsim\nKEEP_DAYS=7\nSTAMP=$(date -u +%Y%m%d-%H%M%S)\nPART=\"${DEST}/${DB_NAME}-${STAMP}.sql.gz.partial\"\nFINAL=\"${DEST}/${DB_NAME}-${STAMP}.sql.gz\"\numask 077\n\n# Dump the whole database as plain SQL text and squash it. A failure at any step stops the script.\nrunuser -u postgres -- pg_dump --clean --if-exists \"$DB_NAME\" | gzip > \"$PART\"\ngzip -t \"$PART\"\nmv \"$PART\" \"$FINAL\"\n\n# Housekeeping: keep a week of backups, and clear out any half-written leftovers.\nfind \"$DEST\" -name \"${DB_NAME}-*.sql.gz\" -mtime +\"$KEEP_DAYS\" -delete\nfind \"$DEST\" -name '*.partial' -mmin +60 -delete\necho \"Backup written: $FINAL ($(du -h \"$FINAL\" | cut -f1))\"\nBACKUP_SCRIPT\nchmod 700 /usr/local/bin/backup-db.sh\n\ncat > /etc/systemd/system/procsim-backup.service <<'BACKUP_SERVICE'\n[Unit]\nDescription=Back up the Procurement Simulator database\nAfter=postgresql.service\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/backup-db.sh\nBACKUP_SERVICE\n\n# Persistent=true: if the VM was switched off at backup time, run it as soon as the VM starts again.\ncat > /etc/systemd/system/procsim-backup.timer <<'BACKUP_TIMER'\n[Unit]\nDescription=Nightly database backup\n\n[Timer]\nOnCalendar=*-*-* 03:30:00 UTC\nPersistent=true\nRandomizedDelaySec=300\n\n[Install]\nWantedBy=timers.target\nBACKUP_TIMER\n\nsystemctl daemon-reload\nsystemctl enable --now procsim-backup.timer\n\necho \"Taking a first backup now to prove it works...\"\nsystemctl start procsim-backup.service\nls -lh /var/backups/procsim\necho \"DB HARDENING COMPLETE\"\n"
     },
     "resources": [
         {
@@ -232,7 +248,12 @@
                             "addressPrefix": "[parameters('webSubnetPrefix')]",
                             "networkSecurityGroup": {
                                 "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('webNsgName'))]"
-                            }
+                            },
+                            "serviceEndpoints": [
+                                {
+                                    "service": "Microsoft.KeyVault"
+                                }
+                            ]
                         }
                     },
                     {
@@ -241,12 +262,17 @@
                             "addressPrefix": "[parameters('dbSubnetPrefix')]",
                             "networkSecurityGroup": {
                                 "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('dbNsgName'))]"
-                            }
+                            },
+                            "serviceEndpoints": [
+                                {
+                                    "service": "Microsoft.KeyVault"
+                                }
+                            ]
                         }
                     }
                 ]
             },
-            "comments": "Keep apiVersion 2024-05-01 here. Azure is making new subnets private by default (no implicit outbound internet) for API versions released after 2026-03-31. The DB VM has no public IP and relies on the implicit outbound access this older version keeps. Do not bump this apiVersion without adding an explicit outbound method such as a NAT gateway."
+            "comments": "Keep apiVersion 2024-05-01 here. Azure is making new subnets private by default (no implicit outbound internet) for API versions released after 2026-03-31. The DB VM has no public IP and relies on the implicit outbound access this older version keeps. Do not bump this apiVersion without adding an explicit outbound method such as a NAT gateway. Phase 9: both subnets also carry a Key Vault service endpoint, so the Key Vault firewall can recognise traffic coming from them."
         },
         {
             "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
@@ -273,8 +299,29 @@
                 },
                 "enableRbacAuthorization": true,
                 "enableSoftDelete": true,
-                "softDeleteRetentionInDays": 7
-            }
+                "softDeleteRetentionInDays": 7,
+                "networkAcls": {
+                    "defaultAction": "Deny",
+                    "bypass": "AzureServices",
+                    "ipRules": [
+                        {
+                            "value": "[parameters('adminSourceIp')]"
+                        }
+                    ],
+                    "virtualNetworkRules": [
+                        {
+                            "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('webSubnetName'))]"
+                        },
+                        {
+                            "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('dbSubnetName'))]"
+                        }
+                    ]
+                }
+            },
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]"
+            ],
+            "comments": "Phase 9: firewall closed by default. Only the two VM subnets and the administrator's IP can reach the vault's contents. Creating secrets from this template is unaffected because ARM uses a different door (the management plane)."
         },
         {
             "type": "Microsoft.KeyVault/vaults/secrets",
@@ -512,6 +559,60 @@
                     ]
                 }
             }
+        },
+        {
+            "comments": "Runs a script ON the web VM once it exists. Sets up nginx as the front door and gets a free HTTPS certificate from Let's Encrypt.",
+            "type": "Microsoft.Compute/virtualMachines/runCommands",
+            "apiVersion": "2024-07-01",
+            "name": "[concat(variables('webVmName'), '/configure-nginx-tls')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Compute/virtualMachines', variables('webVmName'))]"
+            ],
+            "properties": {
+                "source": {
+                    "script": "[replace(replace(variables('webNginxTlsScript'), '__FQDN__', reference(resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName')), '2024-05-01').dnsSettings.fqdn), '__EMAIL__', parameters('certEmail'))]"
+                },
+                "timeoutInSeconds": 1800,
+                "asyncExecution": false,
+                "treatFailureAsDeploymentFailure": true
+            }
+        },
+        {
+            "comments": "Automatic security updates on the web VM. Runs after the nginx step so the two never fight over the package system.",
+            "type": "Microsoft.Compute/virtualMachines/runCommands",
+            "apiVersion": "2024-07-01",
+            "name": "[concat(variables('webVmName'), '/harden-web')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Compute/virtualMachines/runCommands', variables('webVmName'), 'configure-nginx-tls')]"
+            ],
+            "properties": {
+                "source": {
+                    "script": "[variables('webHardenScript')]"
+                },
+                "timeoutInSeconds": 900,
+                "asyncExecution": false,
+                "treatFailureAsDeploymentFailure": true
+            }
+        },
+        {
+            "comments": "Automatic security updates plus nightly database backups on the DB VM.",
+            "type": "Microsoft.Compute/virtualMachines/runCommands",
+            "apiVersion": "2024-07-01",
+            "name": "[concat(variables('dbVmName'), '/harden-db')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Compute/virtualMachines', variables('dbVmName'))]"
+            ],
+            "properties": {
+                "source": {
+                    "script": "[replace(variables('dbHardenScript'), '__DB_NAME__', variables('dbName'))]"
+                },
+                "timeoutInSeconds": 900,
+                "asyncExecution": false,
+                "treatFailureAsDeploymentFailure": true
+            }
         }
     ],
     "outputs": {
@@ -554,6 +655,14 @@
         "webPublicIp": {
             "type": "string",
             "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName')), '2024-05-01').ipAddress]"
+        },
+        "siteUrl": {
+            "type": "string",
+            "value": "[concat('https://', reference(resourceId('Microsoft.Network/publicIPAddresses', variables('webPipName')), '2024-05-01').dnsSettings.fqdn)]"
+        },
+        "dbBackupFolder": {
+            "type": "string",
+            "value": "/var/backups/procsim (on the DB VM)"
         }
     }
 }

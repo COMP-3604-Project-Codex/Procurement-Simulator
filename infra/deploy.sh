@@ -18,11 +18,13 @@ fi
 [ -f "$SSH_PUBLIC_KEY_FILE" ] || { echo "SSH public key file not found: $SSH_PUBLIC_KEY_FILE" >&2; exit 1; }
 SSH_PUBLIC_KEY="$(cat "$SSH_PUBLIC_KEY_FILE")"
 
+
 PARAMS=(
   --parameters adminSourceIp="$ADMIN_SOURCE_IP"
   --parameters secretKey="$SECRET_KEY"
   --parameters dbPassword="$DB_PASSWORD"
   --parameters sshPublicKey="$SSH_PUBLIC_KEY"
+  --parameters certEmail="${CERT_EMAIL:-}"
 )
 
 echo "1. Validating template..."
