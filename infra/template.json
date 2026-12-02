@@ -44,6 +44,27 @@
         },
         "dbPassword": {
             "type": "securestring"
+        },
+        "adminUsername": {
+            "type": "string",
+            "defaultValue": "azureuser",
+            "metadata": {
+                "description": "Linux admin username on both VMs."
+            }
+        },
+        "sshPublicKey": {
+            "type": "string"
+        },
+        "vmSize": {
+            "type": "string",
+            "defaultValue": "Standard_F1as_v7"
+        },
+        "dbPrivateIp": {
+            "type": "string",
+            "defaultValue": "10.0.2.4",
+            "metadata": {
+                "description": "Fixed private IP for the DB VM."
+            }
         }
     },
     "variables": {
@@ -57,7 +78,14 @@
         "dbIdName": "[concat(parameters('appName'), '-db-id')]",
         "secretKeySecretName": "secret-key",
         "dbPasswordSecretName": "db-password",
-        "kvSecretsUserRoleId": "4633458b-17de-408a-b874-0445c86b69e6"
+        "kvSecretsUserRoleId": "4633458b-17de-408a-b874-0445c86b69e6",
+        "webRoleAssignmentName": "[guid(variables('kvName'), variables('webIdName'), variables('kvSecretsUserRoleId'))]",
+        "dbRoleAssignmentName": "[guid(variables('kvName'), variables('dbIdName'), variables('kvSecretsUserRoleId'))]",
+        "dbNicName": "[concat(parameters('appName'), '-db-nic')]",
+        "dbVmName": "[concat(parameters('appName'), '-db-vm')]",
+        "dbName": "procdb",
+        "dbUser": "procuser",
+        "dbCloudInitRaw": "#cloud-config\npackage_update: true\npackages:\n  - postgresql\nwrite_files:\n  - path: /usr/local/bin/setup-db.sh\n    permissions: '0700'\n    content: |\n      #!/usr/bin/env bash\n      set -euo pipefail\n      cd /tmp\n\n      KV_NAME=\"__KV_NAME__\"\n      CLIENT_ID=\"__CLIENT_ID__\"\n      WEB_SUBNET=\"__WEB_SUBNET__\"\n      DB_NAME=\"__DB_NAME__\"\n      DB_USER=\"__DB_USER__\"\n\n      get_field() { python3 -c \"import sys,json; print(json.load(sys.stdin)['$1'])\"; }\n\n      # 1. Ask Azure for a short-lived token for this VM's badge (managed identity).\n      TOKEN=\"\"\n      for i in $(seq 1 30); do\n        TOKEN=$(curl -sf -H \"Metadata:true\" \"http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net&client_id=${CLIENT_ID}\" | get_field access_token) && [ -n \"$TOKEN\" ] && break\n        sleep 10\n      done\n      [ -n \"$TOKEN\" ] || { echo \"ERROR: could not get a token\"; exit 1; }\n\n      # 2. Show the token to Key Vault and read the database password.\n      #    Retries because a new role assignment can take a few minutes to take effect.\n      DB_PASSWORD=\"\"\n      for i in $(seq 1 30); do\n        DB_PASSWORD=$(curl -sf -H \"Authorization: Bearer ${TOKEN}\" \"https://${KV_NAME}.vault.azure.net/secrets/db-password?api-version=7.4\" | get_field value) && [ -n \"$DB_PASSWORD\" ] && break\n        sleep 10\n      done\n      [ -n \"$DB_PASSWORD\" ] || { echo \"ERROR: could not read db-password from Key Vault\"; exit 1; }\n\n      # 3. Let PostgreSQL listen on the private IP, and accept only the web subnet.\n      PG_VER=$(ls /etc/postgresql | head -n1)\n      PG_DIR=/etc/postgresql/${PG_VER}/main\n      PRIVATE_IP=$(hostname -I | awk '{print $1}')\n      sed -i \"s/^#\\?listen_addresses.*/listen_addresses = 'localhost,${PRIVATE_IP}'/\" \"${PG_DIR}/postgresql.conf\"\n      echo \"host ${DB_NAME} ${DB_USER} ${WEB_SUBNET} scram-sha-256\" >> \"${PG_DIR}/pg_hba.conf\"\n      systemctl restart postgresql\n\n      # 4. Create the app's database user and database.\n      sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL\n      CREATE ROLE ${DB_USER} LOGIN PASSWORD '${DB_PASSWORD}';\n      CREATE DATABASE ${DB_NAME} OWNER ${DB_USER};\n      SQL\n      echo \"DB SETUP COMPLETE\"\nruncmd:\n  - [ bash, /usr/local/bin/setup-db.sh ]\n"
     },
     "resources": [
         {
@@ -197,7 +225,8 @@
                         }
                     }
                 ]
-            }
+            },
+            "comments": "Keep apiVersion 2024-05-01 here. Azure is making new subnets private by default (no implicit outbound internet) for API versions released after 2026-03-31. The DB VM has no public IP and relies on the implicit outbound access this older version keeps. Do not bump this apiVersion without adding an explicit outbound method such as a NAT gateway."
         },
         {
             "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
@@ -252,7 +281,7 @@
         {
             "type": "Microsoft.Authorization/roleAssignments",
             "apiVersion": "2022-04-01",
-            "name": "[guid(variables('kvName'), variables('webIdName'), variables('kvSecretsUserRoleId'))]",
+            "name": "[variables('webRoleAssignmentName')]",
             "scope": "[concat('Microsoft.KeyVault/vaults/', variables('kvName'))]",
             "dependsOn": [
                 "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]",
@@ -267,7 +296,7 @@
         {
             "type": "Microsoft.Authorization/roleAssignments",
             "apiVersion": "2022-04-01",
-            "name": "[guid(variables('kvName'), variables('dbIdName'), variables('kvSecretsUserRoleId'))]",
+            "name": "[variables('dbRoleAssignmentName')]",
             "scope": "[concat('Microsoft.KeyVault/vaults/', variables('kvName'))]",
             "dependsOn": [
                 "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]",
@@ -277,6 +306,89 @@
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('kvSecretsUserRoleId'))]",
                 "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('dbIdName')), '2023-01-31').principalId]",
                 "principalType": "ServicePrincipal"
+            }
+        },
+        {
+            "type": "Microsoft.Network/networkInterfaces",
+            "apiVersion": "2024-05-01",
+            "name": "[variables('dbNicName')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]"
+            ],
+            "properties": {
+                "ipConfigurations": [
+                    {
+                        "name": "ipconfig1",
+                        "properties": {
+                            "privateIPAllocationMethod": "Static",
+                            "privateIPAddress": "[parameters('dbPrivateIp')]",
+                            "subnet": {
+                                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('dbSubnetName'))]"
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "type": "Microsoft.Compute/virtualMachines",
+            "apiVersion": "2024-07-01",
+            "name": "[variables('dbVmName')]",
+            "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/networkInterfaces', variables('dbNicName'))]",
+                "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('dbIdName'))]",
+                "[extensionResourceId(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), 'Microsoft.Authorization/roleAssignments', variables('dbRoleAssignmentName'))]",
+                "[resourceId('Microsoft.KeyVault/vaults/secrets', variables('kvName'), variables('dbPasswordSecretName'))]"
+            ],
+            "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                    "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('dbIdName'))]": {}
+                }
+            },
+            "properties": {
+                "hardwareProfile": {
+                    "vmSize": "[parameters('vmSize')]"
+                },
+                "storageProfile": {
+                    "imageReference": {
+                        "publisher": "Canonical",
+                        "offer": "ubuntu-24_04-lts",
+                        "sku": "server",
+                        "version": "latest"
+                    },
+                    "osDisk": {
+                        "createOption": "FromImage",
+                        "managedDisk": {
+                            "storageAccountType": "StandardSSD_LRS"
+                        }
+                    }
+                },
+                "osProfile": {
+                    "computerName": "[variables('dbVmName')]",
+                    "adminUsername": "[parameters('adminUsername')]",
+                    "customData": "[base64(replace(replace(replace(replace(replace(variables('dbCloudInitRaw'), '__KV_NAME__', variables('kvName')), '__CLIENT_ID__', reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('dbIdName')), '2023-01-31').clientId), '__WEB_SUBNET__', parameters('webSubnetPrefix')), '__DB_NAME__', variables('dbName')), '__DB_USER__', variables('dbUser')))]",
+                    "linuxConfiguration": {
+                        "disablePasswordAuthentication": true,
+                        "ssh": {
+                            "publicKeys": [
+                                {
+                                    "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                                    "keyData": "[parameters('sshPublicKey')]"
+                                }
+                            ]
+                        }
+                    }
+                },
+                "networkProfile": {
+                    "networkInterfaces": [
+                        {
+                            "id": "[resourceId('Microsoft.Network/networkInterfaces', variables('dbNicName'))]"
+                        }
+                    ]
+                }
             }
         }
     ],
@@ -300,6 +412,18 @@
         "keyVaultUri": {
             "type": "string",
             "value": "[reference(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), '2023-07-01').vaultUri]"
+        },
+        "dbPrivateIp": {
+            "type": "string",
+            "value": "[parameters('dbPrivateIp')]"
+        },
+        "dbName": {
+            "type": "string",
+            "value": "[variables('dbName')]"
+        },
+        "dbUser": {
+            "type": "string",
+            "value": "[variables('dbUser')]"
         }
     }
 }
