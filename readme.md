@@ -1,7 +1,9 @@
-# Admin Account:
+# Accounts to test the application
+
+## Admin Account:
 username = bob, password = bobpass
 
-# Student Accounts Unassigned to a Group
+## Student Accounts (Unassigned to a Group)
 username = "20240019", password = "kevinpass"
 
 username = "20240020", password = "ashleypass"
@@ -28,42 +30,42 @@ username = "20240030", password = "sherissepass"
 
 username = "20240031", password = "darrenpass"
 
-# Group 1 (NexoraTech) Student Accounts
+## Group 1 (NexoraTech) Student Accounts
 username = "20240001", password = "aidenpass"
 
 username = "20240002", password = "kareempass"
 
 username = "20240003", password = "joshuapass"
 
-# Group 2 (QuantumSoft) Student Accounts
+## Group 2 (QuantumSoft) Student Accounts
 username = "20240004", password = "danielpass"
 
 username = "20240005", password = "samanthapass"
 
 username = "20240006", password = "aaliyahpass"
 
-# Group 3 (ByteForge) Student Accounts
+## Group 3 (ByteForge) Student Accounts
 username = "20240007", password = "leahpass"
 
 username = "20240008", password = "naomipass"
 
 username = "20240009", password = "ryanpass"
 
-# Group 4 (CyberNova) Student Accounts
+## Group 4 (CyberNova) Student Accounts
 username = "20240010", password = "dariuspass"
 
 username = "20240011", password = "marcuspass"
 
 username = "20240012", password = "andrepass"
 
-# Group 5 (InnovateTech) Student Accounts
+## Group 5 (InnovateTech) Student Accounts
 username = "20240013", password = "keishapass"
 
 username = "20240014", password = "triciapass"
 
 username = "20240015", password = "anilpass"
 
-# Group 6 (CloudSystems) Student Accounts
+## Group 6 (CloudSystems) Student Accounts
 username = "20240016", password = "ravipass"
 
 username = "20240017", password = "janellepass"
@@ -95,7 +97,7 @@ $ pip install -r requirements.txt
 Configuration information such as the database url/port, credentials, API keys etc are to be supplied to the application. However, it is bad practice to stage production information in publicly visible repositories.
 Instead, all config is provided by a config file or via [environment variables](https://linuxize.com/post/how-to-set-and-list-environment-variables-in-linux/).
 
-## In Development
+# In Development
 
 When running the project in a development environment (such as gitpod) the app is configured via default_config.py file in the App folder. By default, the config for development uses a sqlite database.
 
@@ -123,14 +125,71 @@ def load_config():
 ...
 ```
 
-## In Production
+# In Production
+
+## Azure
+
+### Preparation
+
+Choose a region (West US 2 or 3, as before), check your VM quota, and create an SSH key pair. Azure logins to Linux VMs use a key, which is a more secure replacement for a password. The public half goes into the template. The private half never leaves your computer.
+
+### Network (VNet and subnets)
+
+The VNet is your private address space (10.0.0.0/16). Subnets split it into a web room and a database room, and each VM lives in one. Separate rooms let you set different rules for each.
+
+### NSGs (firewalls)
+
+An NSG is a list of "allow or deny" rules for traffic. The web room accepts the internet on ports 80 and 443 and SSH only from your IP. The database room accepts only the web room, on port 5432. Even if someone found your database server's address, the lock would stop them.
+
+### Key Vault
+
+This is a locked store for passwords and keys. We create the vault and put in the DB password, SECRET_KEY and JWT key. The VMs get a managed identity, which is like a badge Azure gives them. We then give that badge permission to read secrets (the role is "Key Vault Secrets User"). No password is ever typed onto a VM, and no password is in the image or the repo.
+
+Two things to know up front:
+
+Your deployment account needs permission to create role assignments (Owner or User Access Administrator). Student subscriptions sometimes lack this, so we'll check early.
+Deleted vaults keep their name reserved for a while ("soft delete"). If you tear down and redeploy, you'll need to purge the old one or use a new name.
+
+The secret values reach the template once, as securestring parameters, to seed the vault.
+
+### Database VM
+
+A VM with a private IP only and no public address. Its startup script installs PostgreSQL, restricts it to the web room, and fetches the DB password from Key Vault to create your database and user. Think of it as a locked room with one door.
+
+### Docker
+
+Why Docker: your app needs Python 3.x, specific packages and a start command. A Dockerfile is a recipe that captures all of that.
+Image vs. container: the recipe builds an image (a frozen snapshot), and running it creates a container (a live instance). It's like a cake mold versus the cakes.
+Why it helps here: the VM only needs Docker installed. You don't install Python or fight dependency versions on the server, and if the app breaks you throw the container away and start a new one.
+
+### Web VM
+
+A VM with a public IP and a DNS name. Cloud-init installs Docker and nginx, and a small startup script uses the VM's badge to read secrets from Key Vault. It writes them to a root-only file and starts the container with them. The password exists only in the vault and in the running container's memory.
+
+### Load the data
+
+Run flask init once inside the container to create your tables and load the JSON data into the VM's PostgreSQL. The old warning applies: drop_all() wipes the User table, so run this only on a fresh database.
+
+### nginx and HTTPS
+
+Gunicorn is good at running Python but not at facing the internet. nginx stands in front, accepts the public traffic, and forwards it to the container. Certbot gets a free HTTPS certificate for your *.cloudapp.azure.com name.
+
+### Hardening and operations
+
+Password SSH login off, automatic security updates on, a scheduled database backup, and a Key Vault firewall that only allows your subnets (using a service endpoint, which is free).
+
+### Stretch
+
+Azure Container Registry (so the image is built once and pulled by VMs instead of built on them), a second web VM behind a load balancer, and Bastion.
+
+## Render
 
 When deploying your application to production/staging you must pass
 in configuration information via environment tab of your render project's dashboard.
 
 ![perms](./images/fig1.png)
 
-# Flask Commands
+### Flask Commands
 
 wsgi.py is a utility script for performing various tasks related to the project. You can use it to import and test any code in the project. 
 You just need create a manager command function, for example:
@@ -158,7 +217,7 @@ $ flask user create bob bobpass
 ```
 
 
-# Running the Project
+### Running the Project
 
 _For development run the serve command (what you execute):_
 ```bash
@@ -170,17 +229,19 @@ _For production using gunicorn (what the production server executes):_
 $ gunicorn wsgi:app
 ```
 
-# Deploying
+### Deploying
 You can deploy your version of this app to render by clicking on the "Deploy to Render" link above.
 
-# Initializing the Database
+# Database Management
+
+## Initializing the Database
 When connecting the project to a fresh empty database ensure the appropriate configuration is set then file then run the following command. This must also be executed once when running the app on heroku by opening the heroku console, executing bash and running the command in the dyno.
 
 ```bash
 $ flask init
 ```
 
-# Database Migrations
+## Database Migrations
 If changes to the models are made, the database must be'migrated' so that it can be synced with the new models.
 Then execute following commands using manage.py. More info [here](https://flask-migrate.readthedocs.io/en/latest/)
 
