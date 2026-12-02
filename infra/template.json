@@ -32,19 +32,132 @@
             "metadata": {
                 "description": "Address range for the database subnet."
             }
+        },
+        "adminSourceIp": {
+            "type": "string"
         }
     },
     "variables": {
         "vnetName": "[concat(parameters('appName'), '-vnet')]",
         "webSubnetName": "[concat(parameters('appName'), '-web-subnet')]",
-        "dbSubnetName": "[concat(parameters('appName'), '-db-subnet')]"
+        "dbSubnetName": "[concat(parameters('appName'), '-db-subnet')]",
+        "webNsgName": "[concat(parameters('appName'), '-web-nsg')]",
+        "dbNsgName": "[concat(parameters('appName'), '-db-nsg')]"
     },
     "resources": [
+        {
+            "type": "Microsoft.Network/networkSecurityGroups",
+            "apiVersion": "2024-05-01",
+            "name": "[variables('webNsgName')]",
+            "location": "[parameters('location')]",
+            "properties": {
+                "securityRules": [
+                    {
+                        "name": "allow-http-inbound",
+                        "properties": {
+                            "description": "Public web traffic. Also needed for the HTTPS certificate check.",
+                            "priority": 100,
+                            "direction": "Inbound",
+                            "access": "Allow",
+                            "protocol": "Tcp",
+                            "sourceAddressPrefix": "Internet",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "80"
+                        }
+                    },
+                    {
+                        "name": "allow-https-inbound",
+                        "properties": {
+                            "description": "Public secure web traffic.",
+                            "priority": 110,
+                            "direction": "Inbound",
+                            "access": "Allow",
+                            "protocol": "Tcp",
+                            "sourceAddressPrefix": "Internet",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "443"
+                        }
+                    },
+                    {
+                        "name": "allow-ssh-from-admin",
+                        "properties": {
+                            "description": "SSH only from the administrator's own IP address.",
+                            "priority": 120,
+                            "direction": "Inbound",
+                            "access": "Allow",
+                            "protocol": "Tcp",
+                            "sourceAddressPrefix": "[parameters('adminSourceIp')]",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "22"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "type": "Microsoft.Network/networkSecurityGroups",
+            "apiVersion": "2024-05-01",
+            "name": "[variables('dbNsgName')]",
+            "location": "[parameters('location')]",
+            "properties": {
+                "securityRules": [
+                    {
+                        "name": "allow-postgres-from-web",
+                        "properties": {
+                            "description": "PostgreSQL traffic, only from the web subnet.",
+                            "priority": 100,
+                            "direction": "Inbound",
+                            "access": "Allow",
+                            "protocol": "Tcp",
+                            "sourceAddressPrefix": "[parameters('webSubnetPrefix')]",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "5432"
+                        }
+                    },
+                    {
+                        "name": "allow-ssh-from-web",
+                        "properties": {
+                            "description": "SSH to the DB VM only by hopping through the web VM.",
+                            "priority": 110,
+                            "direction": "Inbound",
+                            "access": "Allow",
+                            "protocol": "Tcp",
+                            "sourceAddressPrefix": "[parameters('webSubnetPrefix')]",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "22"
+                        }
+                    },
+                    {
+                        "name": "deny-all-other-vnet-inbound",
+                        "properties": {
+                            "description": "Overrides Azure's default rule that lets everything inside the VNet talk freely.",
+                            "priority": 4000,
+                            "direction": "Inbound",
+                            "access": "Deny",
+                            "protocol": "*",
+                            "sourceAddressPrefix": "VirtualNetwork",
+                            "sourcePortRange": "*",
+                            "destinationAddressPrefix": "*",
+                            "destinationPortRange": "*"
+                        }
+                    }
+                ]
+            }
+        },
         {
             "type": "Microsoft.Network/virtualNetworks",
             "apiVersion": "2024-05-01",
             "name": "[variables('vnetName')]",
             "location": "[parameters('location')]",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/networkSecurityGroups', variables('webNsgName'))]",
+                "[resourceId('Microsoft.Network/networkSecurityGroups', variables('dbNsgName'))]"
+            ],
             "properties": {
                 "addressSpace": {
                     "addressPrefixes": ["[parameters('vnetAddressPrefix')]"]
@@ -53,13 +166,19 @@
                     {
                         "name": "[variables('webSubnetName')]",
                         "properties": {
-                            "addressPrefix": "[parameters('webSubnetPrefix')]"
+                            "addressPrefix": "[parameters('webSubnetPrefix')]",
+                            "networkSecurityGroup": {
+                                "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('webNsgName'))]"
+                            }
                         }
                     },
                     {
                         "name": "[variables('dbSubnetName')]",
                         "properties": {
-                            "addressPrefix": "[parameters('dbSubnetPrefix')]"
+                            "addressPrefix": "[parameters('dbSubnetPrefix')]",
+                            "networkSecurityGroup": {
+                                "id": "[resourceId('Microsoft.Network/networkSecurityGroups', variables('dbNsgName'))]"
+                            }
                         }
                     }
                 ]
