@@ -15,6 +15,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+RUN python -c "from gevent import monkey; monkey.patch_all()"
+
 # 5. YOUR CODE: copied after the install so code edits don't redo step 4.
 COPY . .
 
