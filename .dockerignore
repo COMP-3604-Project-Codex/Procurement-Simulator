@@ -1,0 +1,24 @@
+# Version control and editor files
+.git
+.github
+.vscode
+.devcontainer
+
+# Python clutter
+venv
+.venv
+__pycache__
+*.pyc
+
+# Local databases and anything secret
+*.db
+*.sqlite
+*.sqlite3
+instance
+.env
+
+# Front-end tooling and docs not needed at runtime
+node_modules
+e2e
+designs
+images
