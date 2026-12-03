@@ -314,4 +314,32 @@ If you are running into errors in gitpod when updateding your github actions fil
 
 If you are adding models you may need to migrate the database with the commands given in the previous database migration section. Alternateively you can delete you database file.
 
+## ssh-keygen missing in PowerShell
 
+Problem: Windows having no OpenSSH client on its PATH.
+Fix: Use Git Bash instead and generated the procsim_key Ed25519 key pair in ~/.ssh/.
+
+## az login blocked by MFA (AADSTS50076)
+
+Problem: Your tenant requires multi-factor sign-in, and a plain az login can't complete it.
+Fix: az login --tenant <tenant id>, or --use-device-code, so the browser MFA step could finish.
+
+## RoleDefinitionDoesNotExist on the role assignments
+
+Problem: The Key Vault Secrets User role ID typed from memory is wrong.
+Fix: Look up the real ID with az role definition list --name "Key Vault Secrets User", and put it in the template.
+
+## VaultAlreadyExists
+
+Problem: The soft-deleted Key Vault <name> from the previous deployment that was deleted, is soft deleted and still holds that name.
+Fix: Purge it with az keyvault purge.
+
+## Container crash loop: zope.interface missing
+
+Problem: docker ps showed Restarting (3). The logs showed DistributionNotFound for zope.interface. Gunicorn's gevent worker needs it, and it wasn't in requirements.txt.
+Fix: Editing the file on the VM didn't last, because deploy-app.sh resets that folder to match Git. The fix had to go in the repo. Unpinned lines also didn't work, because they installed newer versions that failed. Pinning zope.interface==6.4.post2 and zope.event==5.0, then running deploy-app.sh, worked.
+
+## Wrong PostgreSQL driver
+
+Problem: SQLAlchemy 2.1 defaults postgresql:// URLs to a different driver (psycopg v3) than the one installed.
+Fix: Pin SQLAlchemy==2.0.58.
